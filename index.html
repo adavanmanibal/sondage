@@ -297,7 +297,10 @@ const CONFIG = {
   dateRetenue: '2026-12-10',             // seuls ceux dispo ce jour-là apparaissent
 
   // Personnes à ajouter à la main (pas dans le sondage), ex. ['Prénom Nom']
-  participantsEnPlus: ['Clément', 'Eric Rousseau'],
+  participantsEnPlus: ['Clément', 'Eric Rousseau', 'Nathalie', 'Alison'],
+  // Personnes qui peuvent encore choisir/modifier leur menu après la clôture
+  // (doit correspondre à la liste du script supabase-reouverture.sql)
+  ouvertsApresCloture: ['Nathalie', 'Alison'],
   // Personnes du sondage à retirer de la liste (nom tel qu'affiché)
   participantsEnMoins: [],
 
@@ -349,6 +352,8 @@ const CONFIG = {
 const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo') || !/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(CONFIG.supabaseUrl);
 const CLOS = params.has('clos') || Date.now() >= new Date(CONFIG.finDesChoix).getTime();
+const EXCEPTIONS = new Set((CONFIG.ouvertsApresCloture || []).map((n) => String(n).replace(/\s+/g, ' ').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()));
+const peutModifier = (key) => !!key && (!CLOS || EXCEPTIONS.has(key));
 const sb = (!DEMO && window.supabase) ? window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey) : null;
 
 const $ = (id) => document.getElementById(id);
@@ -512,10 +517,11 @@ function fillSelect() {
 }
 
 function updateFormState() {
-  const hasName = !!$('nom').value;
-  radios().forEach((r) => { r.disabled = CLOS; });
-  $('submit').disabled = CLOS || !hasName;
-  if (CLOS) $('submit').textContent = 'Les choix sont clos';
+  const key = $('nom').value;
+  const ouvert = key ? peutModifier(key) : !CLOS;
+  radios().forEach((r) => { r.disabled = !ouvert; });
+  $('submit').disabled = !key || !ouvert;
+  if (!ouvert) $('submit').textContent = 'Les choix sont clos';
 }
 
 function onNameChange() {
@@ -531,13 +537,17 @@ function onNameChange() {
     $('submit').textContent = 'Valider mon menu';
   } else if (r) {
     st.className = 'status ok';
-    st.textContent = CLOS
+    st.textContent = !peutModifier(key)
       ? 'Voici votre menu : ' + CONFIG.menu.map((c) => courtDe(c.id, r[c.id])).join(' · ')
-      : 'Votre menu est enregistré ✓ Vous pouvez encore le modifier jusqu\'au ' + CONFIG.dateLimiteTexte + '.';
+      : CLOS
+        ? 'Votre menu est enregistré ✓ Vous pouvez encore le modifier.'
+        : 'Votre menu est enregistré ✓ Vous pouvez encore le modifier jusqu\'au ' + CONFIG.dateLimiteTexte + '.';
     $('submit').textContent = 'Modifier mon menu';
   } else {
     st.className = 'status wait';
-    st.textContent = CLOS ? 'Aucun menu enregistré pour vous.' : 'Pas encore de menu choisi, à vous de jouer !';
+    st.textContent = peutModifier(key)
+      ? (CLOS ? 'Les choix sont encore ouverts pour vous, à vous de jouer !' : 'Pas encore de menu choisi, à vous de jouer !')
+      : 'Aucun menu enregistré pour vous.';
     $('submit').textContent = 'Valider mon menu';
   }
   if (key) ls.set('menu-nom', key);
@@ -550,9 +560,9 @@ async function onSubmit(e) {
   const msg = $('msg');
   msg.className = 'msg';
   msg.textContent = '';
-  if (CLOS) return;
 
   const key = $('nom').value;
+  if (key && !peutModifier(key)) return;
   const p = participants.find((x) => x.key === key);
   if (!p) {
     msg.className = 'msg err';
